@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useSavedJobs, QUERY_KEYS } from '@/hooks/queries';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/auth-store';
+import { useNotificationStore } from '@/stores/notification-store';
 
 interface SavedJobItem {
   id: string;
@@ -60,11 +61,20 @@ export default function SavedJobsPage() {
   };
 
   const handleApply = async (id: string) => {
-    setAppliedId(id);
     try {
-      await jobsApi.applyToJob(id);
+      await jobsApi.applyToJob(id, { atsScore: 88.5 });
+      setAppliedId(id);
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.applications(user?.id, 1) }),
+        queryClient.invalidateQueries({ queryKey: ['applications'] }),
+        queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+        queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+        queryClient.invalidateQueries({ queryKey: ['recruiter'] }),
+      ]);
+      useNotificationStore.getState().fetchNotifications();
     } catch (err) {
-      console.error('Failed to apply:', err);
+      console.error('Failed to apply from saved jobs:', err);
+      setAppliedId(null);
     }
   };
 

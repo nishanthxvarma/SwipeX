@@ -1,11 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { SwipeCard, Job } from "./swipe-card";
 import { RotateCcw } from "lucide-react";
 import { SwipeOverlay } from "./swipe-overlay";
 import { jobsApi } from "@swipex/api";
+import { useQueryClient } from "@tanstack/react-query";
+import { QUERY_KEYS } from "@/hooks/queries";
+import { useAuthStore } from "@/stores/auth-store";
+import { useNotificationStore } from "@/stores/notification-store";
 
 interface SwipeStackProps {
   jobs: Job[];
@@ -13,10 +17,17 @@ interface SwipeStackProps {
 }
 
 export function SwipeStack({ jobs, onShowDetails }: SwipeStackProps) {
+  const user = useAuthStore((state) => state.user);
+  const queryClient = useQueryClient();
+
   const [cards, setCards] = useState(jobs);
   const [history, setHistory] = useState<Job[]>([]);
   const [overlayStatus, setOverlayStatus] = useState<"right" | "left" | null>(null);
   const [matchedJob, setMatchedJob] = useState<Job | null>(null);
+
+  useEffect(() => {
+    setCards(jobs);
+  }, [jobs]);
 
   const handleSwipe = async (direction: "left" | "right") => {
     if (cards.length === 0) return;
@@ -34,8 +45,18 @@ export function SwipeStack({ jobs, onShowDetails }: SwipeStackProps) {
     // Call real backend API
     try {
       await jobsApi.swipeJob(currentCard.id, direction);
+      if (direction === "right") {
+        await Promise.allSettled([
+          queryClient.invalidateQueries({ queryKey: QUERY_KEYS.applications(user?.id, 1) }),
+          queryClient.invalidateQueries({ queryKey: ['applications'] }),
+          queryClient.invalidateQueries({ queryKey: ['dashboard'] }),
+          queryClient.invalidateQueries({ queryKey: ['jobs'] }),
+          queryClient.invalidateQueries({ queryKey: ['recruiter'] }),
+        ]);
+        useNotificationStore.getState().fetchNotifications();
+      }
     } catch (e) {
-      // Background operation
+      console.error('Failed to register swipe action:', e);
     }
   };
 
@@ -46,8 +67,9 @@ export function SwipeStack({ jobs, onShowDetails }: SwipeStackProps) {
       } else {
         await jobsApi.unsaveJob(job.id);
       }
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.savedJobs(user?.id) });
     } catch (e) {
-      // Background operation
+      console.error('Failed to toggle save job:', e);
     }
   };
 

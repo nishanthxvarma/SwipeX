@@ -216,3 +216,94 @@ async def test_candidate_forbidden_from_candidate_actions(client):
         "action": "shortlist"
     }, headers=headers)
     assert action_res.status_code == 403
+
+@pytest.mark.asyncio
+async def test_swipe_right_creates_persisted_application_and_syncs_tracker(client):
+    # 1. Register Recruiter
+    rec_res = await client.post("/api/v1/auth/register", json={
+        "email": f"rec_swipe_{uuid.uuid4().hex[:8]}@swipex.io",
+        "password": "Password1234!",
+        "fullName": "Recruiter Swipe",
+        "role": "recruiter"
+    })
+    rec_token = rec_res.json()["access_token"]
+    rec_headers = {"Authorization": f"Bearer {rec_token}"}
+
+    # 2. Recruiter creates Job 1 and Job 2
+    j1_res = await client.post("/api/v1/jobs/", json={
+        "title": "Fullstack Next.js Engineer",
+        "description": "Build high performance web applications in Next.js",
+        "salaryMin": 130000,
+        "salaryMax": 170000,
+        "skills": ["Next.js", "React", "TypeScript"]
+    }, headers=rec_headers)
+    j1_id = j1_res.json()["id"]
+
+    j2_res = await client.post("/api/v1/jobs/", json={
+        "title": "Backend Python Engineer",
+        "description": "Build scalable APIs in FastAPI and PostgreSQL",
+        "salaryMin": 140000,
+        "salaryMax": 180000,
+        "skills": ["Python", "FastAPI", "PostgreSQL"]
+    }, headers=rec_headers)
+    j2_id = j2_res.json()["id"]
+
+    # 3. Register Candidate
+    cand_res = await client.post("/api/v1/auth/register", json={
+        "email": f"cand_swipe_{uuid.uuid4().hex[:8]}@swipex.io",
+        "password": "Password1234!",
+        "fullName": "Candidate Swipe",
+        "role": "job_seeker"
+    })
+    cand_token = cand_res.json()["access_token"]
+    cand_headers = {"Authorization": f"Bearer {cand_token}"}
+    cand_id = cand_res.json()["user"]["id"]
+
+    # 4. Candidate swipes right on Job 1 via POST /api/v1/jobs/swipe
+    swipe_res = await client.post("/api/v1/jobs/swipe", json={
+        "jobId": j1_id,
+        "direction": "right"
+    }, headers=cand_headers)
+    assert swipe_res.status_code == 200
+
+    # 5. Candidate applies to Job 2 via POST /api/v1/applications/
+    app_res = await client.post("/api/v1/applications/", json={
+        "jobId": j2_id,
+        "coverLetter": "Excited for Python role"
+    }, headers=cand_headers)
+    assert app_res.status_code == 200
+
+    # 6. Candidate fetches applications tracker (GET /api/v1/applications/)
+    # MUST return 2 applications
+    tracker_res = await client.get("/api/v1/applications/", headers=cand_headers)
+    assert tracker_res.status_code == 200
+    apps = tracker_res.json()
+    assert len(apps) == 2
+    titles = [a["title"] for a in apps]
+    assert "Fullstack Next.js Engineer" in titles
+    assert "Backend Python Engineer" in titles
+
+    # 7. Recruiter checks Candidate Discovery
+    disc_res = await client.get("/api/v1/users/candidates", headers=rec_headers)
+    assert disc_res.status_code == 200
+    disc = disc_res.json()
+    assert any(c["id"] == cand_id for c in disc)
+
+    # 8. Recruiter shortlists Candidate for Job 1
+    shortlist_res = await client.post("/api/v1/users/candidates/action", json={
+        "candidateId": cand_id,
+        "action": "shortlist",
+        "jobId": j1_id
+    }, headers=rec_headers)
+    assert shortlist_res.status_code == 200
+
+    # 9. Candidate refetches applications tracker:
+    # Job 1 status MUST be shortlisted, Job 2 status MUST remain applied
+    tracker_res_2 = await client.get("/api/v1/applications/", headers=cand_headers)
+    assert tracker_res_2.status_code == 200
+    apps_2 = tracker_res_2.json()
+    j1_app = next(a for a in apps_2 if a["title"] == "Fullstack Next.js Engineer")
+    j2_app = next(a for a in apps_2 if a["title"] == "Backend Python Engineer")
+    assert j1_app["status"] in ("shortlisted", "reviewing")
+    assert j2_app["status"] == "applied"
+

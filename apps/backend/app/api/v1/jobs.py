@@ -399,6 +399,21 @@ async def delete_job_endpoint(
     await job_service.job_repo.delete(job_id)
     return {"success": True, "deletedId": job_id}
 
+@router.post("/swipe")
+async def swipe_job_body(
+    payload: dict,
+    current_user: dict = Depends(get_current_user),
+    job_service: JobService = Depends(get_job_service),
+    notif_service: NotificationService = Depends(get_notification_service)
+):
+    job_id = payload.get("jobId") or payload.get("job_id")
+    if not job_id:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="jobId is required")
+    direction = payload.get("direction", "right")
+    user_id = parse_id(current_user["sub"])
+    res = await job_service.swipe_job(user_id=user_id, job_id=parse_id(job_id), direction=direction)
+    return res
+
 @router.post("/{job_id}/swipe")
 async def swipe_job(
     job_id: str,

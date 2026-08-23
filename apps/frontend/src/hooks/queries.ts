@@ -92,7 +92,8 @@ export function useDashboardData(role?: string) {
       }
     },
     enabled: !!user?.id,
-    staleTime: 2 * 60 * 1000,
+    staleTime: 15 * 1000,
+    refetchOnMount: 'always',
     gcTime: 10 * 60 * 1000,
   });
 }
@@ -104,7 +105,8 @@ export function useJobFeed(page = 1, limit = 10) {
   return useQuery({
     queryKey: QUERY_KEYS.jobFeed(page, limit),
     queryFn: () => jobsApi.getJobFeed(page, limit),
-    staleTime: 3 * 60 * 1000,
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
     gcTime: 10 * 60 * 1000,
   });
 }
@@ -118,7 +120,8 @@ export function useUserApplications(page = 1) {
     queryKey: QUERY_KEYS.applications(user?.id, page),
     queryFn: () => jobsApi.getApplications(page),
     enabled: !!user?.id,
-    staleTime: 2 * 60 * 1000,
+    staleTime: 10 * 1000,
+    refetchOnMount: 'always',
     gcTime: 10 * 60 * 1000,
   });
 }
@@ -132,7 +135,8 @@ export function useSavedJobs() {
     queryKey: QUERY_KEYS.savedJobs(user?.id),
     queryFn: () => jobsApi.getSavedJobs(),
     enabled: !!user?.id,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 1000,
+    refetchOnMount: 'always',
     gcTime: 15 * 60 * 1000,
   });
 }
