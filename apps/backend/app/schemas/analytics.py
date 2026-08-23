@@ -20,7 +20,8 @@ class LocationPrefSchema(BaseModel):
     percentage: float
 
 class CandidateAnalyticsSchema(BaseModel):
-    careerScore: float
+    careerScore: Optional[float] = None
+    hasResume: bool = False
     profileCompletionPct: float
     totalJobsViewed: int
     jobsLiked: int

@@ -1,37 +1,36 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { 
   BarChart3, TrendingUp, Target, Activity, Zap, Calendar, Filter, 
-  CheckCircle2, ArrowUpRight, Award, Layers, Users, Briefcase, AlertTriangle, Loader2
+  CheckCircle2, ArrowUpRight, Award, Layers, Users, Briefcase, AlertTriangle, Loader2, FileText
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useAnalyticsStore } from '@/stores/analytics-store';
 import { useAuthStore } from '@/stores/auth-store';
+import { useCareerAnalytics } from '@/hooks/queries';
+import Link from 'next/link';
 
 export default function AnalyticsPage() {
   const router = useRouter();
   const user = useAuthStore((state) => state.user);
+  const [timeRange, setTimeRange] = useState<'7d' | '30d' | '90d' | 'all'>('30d');
+
   const {
-    candidateAnalytics,
-    timeRange,
-    setTimeRange,
-    fetchCandidateAnalytics,
+    data,
     isLoading,
     error,
-  } = useAnalyticsStore();
+    refetch,
+  } = useCareerAnalytics(timeRange);
 
   useEffect(() => {
     if (user?.role?.toUpperCase() === 'RECRUITER') {
       router.replace('/recruiter/analytics');
-      return;
     }
-    fetchCandidateAnalytics();
-  }, [user, router, fetchCandidateAnalytics]);
+  }, [user, router]);
 
-  const data = candidateAnalytics;
+  const hasNoActivity = data && data.totalJobsViewed === 0 && data.applicationsSubmitted === 0 && data.jobsSaved === 0;
 
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-20" style={{ position: 'relative' }}>
@@ -91,9 +90,9 @@ export default function AnalyticsPage() {
       {error && (
         <div className="p-4 bg-destructive/10 border border-destructive/20 rounded-2xl text-xs text-destructive flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4" /> {error}
+            <AlertTriangle className="w-4 h-4" /> Unable to load your career analytics.
           </div>
-          <Button size="sm" variant="outline" onClick={() => fetchCandidateAnalytics()}>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>
             Retry
           </Button>
         </div>
@@ -169,12 +168,27 @@ export default function AnalyticsPage() {
         >
           <p className="text-[12px] font-medium uppercase tracking-wider" style={{ color: '#7DD3FC' }}>Career ATS Score</p>
           <p className="text-[28px] font-bold text-[#F5FAFF] leading-none tracking-tight">
-            {isLoading ? <Loader2 className="w-6 h-6 animate-spin text-primary" /> : data?.careerScore ?? 0}{' '}
-            <span className="text-[16px] font-semibold text-[#9BAFC2]">/ 100</span>
+            {isLoading ? (
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+            ) : data?.careerScore != null ? (
+              <>
+                {data.careerScore}{' '}
+                <span className="text-[16px] font-semibold text-[#9BAFC2]">/ 100</span>
+              </>
+            ) : (
+              <span className="text-[18px] text-[#9BAFC2]">No score yet</span>
+            )}
           </p>
-          <div className="flex items-center gap-1.5 text-[12px] font-semibold" style={{ color: '#BFE8FF' }}>
-            <Award className="w-3.5 h-3.5" />
-            Profile {data?.profileCompletionPct ?? 0}% Complete
+          <div className="flex items-center justify-between text-[12px] font-semibold" style={{ color: '#BFE8FF' }}>
+            <div className="flex items-center gap-1.5">
+              <Award className="w-3.5 h-3.5" />
+              Profile {data?.profileCompletionPct ?? 0}% Complete
+            </div>
+            {(!data?.careerScore && !data?.hasResume) && (
+              <Link href="/resume" className="text-[11px] underline text-[#7DD3FC] hover:text-[#BFE8FF]">
+                Upload Resume
+              </Link>
+            )}
           </div>
         </div>
       </div>

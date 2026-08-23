@@ -45,7 +45,6 @@ const candidateNavigation = [
   { name: 'Saved Jobs', href: '/saved', icon: Heart },
   { name: 'Analytics', href: '/analytics', icon: BarChart3 },
   { name: 'Notifications', href: '/notifications', icon: Bell },
-  { name: 'Companies', href: '/companies', icon: Building2 },
 ];
 
 const recruiterNavigation = [

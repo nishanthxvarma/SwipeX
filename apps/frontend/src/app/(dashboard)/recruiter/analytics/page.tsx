@@ -17,24 +17,17 @@ import {
   AlertTriangle,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { useAnalyticsStore } from '@/stores/analytics-store';
+import { useRecruiterAnalytics } from '@/hooks/queries';
 import { cn } from '@/lib/utils';
 
 export default function RecruiterAnalyticsPage() {
+  const [timeRange, setTimeRange] = React.useState<'7d' | '30d' | '90d' | 'all'>('30d');
   const {
-    recruiterAnalytics,
-    timeRange,
-    setTimeRange,
-    fetchRecruiterAnalytics,
+    data,
     isLoading,
     error,
-  } = useAnalyticsStore();
-
-  useEffect(() => {
-    fetchRecruiterAnalytics();
-  }, [fetchRecruiterAnalytics]);
-
-  const data = recruiterAnalytics;
+    refetch,
+  } = useRecruiterAnalytics(timeRange);
 
   return (
     <div className="max-w-7xl mx-auto space-y-8 pb-20 animate-in fade-in duration-200">
@@ -77,9 +70,9 @@ export default function RecruiterAnalyticsPage() {
       {error && (
         <div className="p-4 bg-destructive/10 border border-destructive/20 rounded-2xl text-xs text-destructive flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4" /> {error}
+            <AlertTriangle className="w-4 h-4" /> Unable to load recruitment analytics.
           </div>
-          <Button size="sm" variant="outline" onClick={() => fetchRecruiterAnalytics()}>
+          <Button size="sm" variant="outline" onClick={() => refetch()}>
             Retry
           </Button>
         </div>

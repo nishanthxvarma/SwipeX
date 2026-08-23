@@ -78,7 +78,8 @@ export interface FunnelStep {
 }
 
 export interface CandidateAnalyticsSummary {
-  careerScore: number;
+  careerScore: number | null;
+  hasResume?: boolean;
   profileCompletionPct: number;
   totalJobsViewed: number;
   jobsLiked: number;

@@ -83,6 +83,8 @@ async def migrate_database():
         "ALTER TABLE applications ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW()",
         # recruiter_candidate_actions table
         "CREATE TABLE IF NOT EXISTS recruiter_candidate_actions (id UUID PRIMARY KEY, recruiter_id UUID NOT NULL REFERENCES users(id), candidate_id UUID NOT NULL REFERENCES users(id), job_id UUID REFERENCES jobs(id), action VARCHAR NOT NULL, notes VARCHAR, created_at TIMESTAMP DEFAULT NOW())",
+        # interview_schedules table
+        "CREATE TABLE IF NOT EXISTS interview_schedules (id UUID PRIMARY KEY, application_id UUID REFERENCES applications(id) ON DELETE CASCADE, scheduled_at TIMESTAMP, duration_minutes INTEGER, type VARCHAR, location VARCHAR, meeting_url VARCHAR, notes VARCHAR, status VARCHAR, created_at TIMESTAMP DEFAULT NOW())",
     ]
     async with engine.begin() as conn:
         for stmt in migrations:

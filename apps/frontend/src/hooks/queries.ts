@@ -13,6 +13,8 @@ export const QUERY_KEYS = {
   unreadCount: (userId?: string) => ['notifications', 'unread-count', userId || 'anonymous'] as const,
   recruiterPipeline: (userId?: string, jobId?: string) => ['recruiter', 'pipeline', userId || 'anonymous', jobId || 'all'] as const,
   recruiterCandidates: (userId?: string) => ['recruiter', 'candidates', userId || 'anonymous'] as const,
+  careerAnalytics: (userId?: string, timeRange?: string) => ['analytics', 'candidate', userId || 'anonymous', timeRange || '30d'] as const,
+  recruiterAnalytics: (userId?: string, timeRange?: string) => ['analytics', 'recruiter', userId || 'anonymous', timeRange || '30d'] as const,
 };
 
 /**
@@ -152,5 +154,35 @@ export function useActiveResume() {
     enabled: !!user?.id,
     staleTime: 5 * 60 * 1000,
     gcTime: 15 * 60 * 1000,
+  });
+}
+
+/**
+ * Hook for Candidate Career Analytics with Time Range
+ */
+export function useCareerAnalytics(timeRange: '7d' | '30d' | '90d' | 'all' = '30d') {
+  const user = useAuthStore((state) => state.user);
+  return useQuery({
+    queryKey: QUERY_KEYS.careerAnalytics(user?.id, timeRange),
+    queryFn: () => analyticsApi.getCandidateAnalytics(timeRange),
+    enabled: !!user?.id,
+    staleTime: 10 * 1000,
+    refetchOnMount: 'always',
+    gcTime: 10 * 60 * 1000,
+  });
+}
+
+/**
+ * Hook for Recruiter Analytics with Time Range
+ */
+export function useRecruiterAnalytics(timeRange: '7d' | '30d' | '90d' | 'all' = '30d') {
+  const user = useAuthStore((state) => state.user);
+  return useQuery({
+    queryKey: QUERY_KEYS.recruiterAnalytics(user?.id, timeRange),
+    queryFn: () => analyticsApi.getRecruiterAnalytics(timeRange),
+    enabled: !!user?.id,
+    staleTime: 10 * 1000,
+    refetchOnMount: 'always',
+    gcTime: 10 * 60 * 1000,
   });
 }

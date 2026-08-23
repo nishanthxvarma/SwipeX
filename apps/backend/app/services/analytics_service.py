@@ -12,13 +12,13 @@ class AnalyticsService:
         self.db = db
 
     def _get_start_date(self, time_range: str) -> datetime:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         if time_range == '7d':
             return now - timedelta(days=7)
         elif time_range == '90d':
             return now - timedelta(days=90)
         elif time_range == 'all':
-            return datetime(2020, 1, 1, tzinfo=timezone.utc)
+            return datetime(2000, 1, 1)
         else:  # default 30d
             return now - timedelta(days=30)
 
@@ -27,19 +27,40 @@ class AnalyticsService:
             user_id = uuid.UUID(user_id)
         start_date = self._get_start_date(time_range)
 
-        # 1. Latest Resume Score
+        # 1. Latest Resume Score & Status
         res_stmt = select(ResumeModel).where(ResumeModel.user_id == user_id).order_by(ResumeModel.created_at.desc())
         res_res = await self.db.execute(res_stmt)
         latest_resume = res_res.scalars().first()
-        career_score = round(latest_resume.ats_score, 1) if (latest_resume and latest_resume.ats_score is not None) else 0.0
+        has_resume = latest_resume is not None
+        career_score = round(latest_resume.ats_score, 1) if (latest_resume and latest_resume.ats_score is not None) else None
 
-        # 2. Profile completion %
+        # 2. Dynamic Profile completion %
         prof_stmt = select(ProfileModel).where(ProfileModel.user_id == user_id)
         prof_res = await self.db.execute(prof_stmt)
         profile = prof_res.scalars().first()
-        profile_completion = float(profile.profile_completion.replace('%', '')) if (profile and profile.profile_completion) else 0.0
 
-        # 3. Swipes (views, likes, passes)
+        user_stmt = select(UserModel).where(UserModel.id == user_id)
+        user_obj = (await self.db.execute(user_stmt)).scalars().first()
+
+        comp_score = 0
+        if user_obj and user_obj.email:
+            comp_score += 10
+        if profile:
+            if profile.full_name:
+                comp_score += 15
+            if profile.headline:
+                comp_score += 15
+            if profile.bio:
+                comp_score += 15
+            if profile.location:
+                comp_score += 15
+            if profile.skills and len(profile.skills) > 0:
+                comp_score += 15
+            if profile.experiences and len(profile.experiences) > 0:
+                comp_score += 15
+        profile_completion = float(min(100, comp_score))
+
+        # 3. Swipes (views, likes, rejects) in timeRange
         swipes_stmt = select(SwipeModel).where(and_(SwipeModel.user_id == user_id, SwipeModel.created_at >= start_date))
         swipes_res = await self.db.execute(swipes_stmt)
         swipes = swipes_res.scalars().all()
@@ -48,57 +69,108 @@ class AnalyticsService:
         jobs_liked = sum(1 for s in swipes if s.direction in (SwipeDirection.right, SwipeDirection.up))
         jobs_rejected = sum(1 for s in swipes if s.direction == SwipeDirection.left)
 
-        # 4. Saved jobs
+        # 4. Saved jobs in timeRange
         saved_stmt = select(func.count(SavedJobModel.id)).where(and_(SavedJobModel.user_id == user_id, SavedJobModel.saved_at >= start_date))
         saved_res = await self.db.execute(saved_stmt)
-        jobs_saved = saved_res.scalar_one()
+        jobs_saved = saved_res.scalar_one() or 0
 
-        # 5. Applications
+        # 5. Applications in timeRange
         apps_stmt = select(ApplicationModel).where(and_(ApplicationModel.user_id == user_id, ApplicationModel.applied_at >= start_date))
         apps_res = await self.db.execute(apps_stmt)
         applications = apps_res.scalars().all()
 
         applications_submitted = len(applications)
-        interviews_count = sum(1 for a in applications if a.status == ApplicationStatus.interview)
-        offers_count = sum(1 for a in applications if a.status == ApplicationStatus.offer)
-        viewed_apps_count = sum(1 for a in applications if a.status in (ApplicationStatus.reviewing, ApplicationStatus.shortlisted, ApplicationStatus.interview, ApplicationStatus.offer, ApplicationStatus.hired, ApplicationStatus.rejected))
-        shortlisted_count = sum(1 for a in applications if a.status in (ApplicationStatus.shortlisted, ApplicationStatus.interview, ApplicationStatus.offer, ApplicationStatus.hired))
+
+        # 6. Scheduled Interviews
+        interviews_count = 0
+        try:
+            from app.models.notification import InterviewScheduleModel
+            int_stmt = (
+                select(func.count(InterviewScheduleModel.id))
+                .join(ApplicationModel, InterviewScheduleModel.application_id == ApplicationModel.id)
+                .where(and_(ApplicationModel.user_id == user_id, InterviewScheduleModel.scheduled_at >= start_date))
+            )
+            int_res = await self.db.execute(int_stmt)
+            interviews_count = int_res.scalar_one() or 0
+        except Exception:
+            pass
+
+        if interviews_count == 0:
+            interviews_count = sum(1 for a in applications if a.status in (ApplicationStatus.interview, ApplicationStatus.offer, ApplicationStatus.hired))
+
+        offers_count = sum(1 for a in applications if a.status in (ApplicationStatus.offer, ApplicationStatus.hired))
+        hired_count = sum(1 for a in applications if a.status == ApplicationStatus.hired)
+        viewed_apps_count = sum(1 for a in applications if a.status != ApplicationStatus.applied)
+        shortlisted_count = sum(1 for a in applications if a.status in (ApplicationStatus.shortlisted, ApplicationStatus.reviewing, ApplicationStatus.interview, ApplicationStatus.offer, ApplicationStatus.hired))
 
         app_success_rate = round((offers_count / applications_submitted * 100), 1) if applications_submitted > 0 else 0.0
 
-        # 6. Timeline data
-        days_span = 7 if time_range == '7d' else 30
-        step_days = max(1, days_span // 7)
+        # 7. Timeline data
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
         timeline = []
-        for i in range(6, -1, -1):
-            dt = datetime.now(timezone.utc) - timedelta(days=i * step_days)
-            date_str = dt.strftime("%b %d")
-            day_apps = sum(1 for a in applications if a.applied_at and a.applied_at.date() == dt.date())
-            day_views = sum(1 for s in swipes if s.created_at and s.created_at.date() == dt.date())
-            timeline.append({"date": date_str, "viewed": day_views, "applied": day_apps})
+        if time_range == '7d':
+            for i in range(6, -1, -1):
+                day_target = (now - timedelta(days=i)).date()
+                date_str = (now - timedelta(days=i)).strftime("%a %d")
+                day_views = sum(1 for s in swipes if s.created_at and s.created_at.date() == day_target)
+                day_apps = sum(1 for a in applications if a.applied_at and a.applied_at.date() == day_target)
+                timeline.append({"date": date_str, "viewed": day_views, "applied": day_apps})
+        elif time_range == '90d':
+            for i in range(5, -1, -1):
+                start_bucket = (now - timedelta(days=(i + 1) * 15)).date()
+                end_bucket = (now - timedelta(days=i * 15)).date()
+                date_str = (now - timedelta(days=i * 15)).strftime("%b %d")
+                bucket_views = sum(1 for s in swipes if s.created_at and start_bucket <= s.created_at.date() <= end_bucket)
+                bucket_apps = sum(1 for a in applications if a.applied_at and start_bucket <= a.applied_at.date() <= end_bucket)
+                timeline.append({"date": date_str, "viewed": bucket_views, "applied": bucket_apps})
+        elif time_range == 'all':
+            for i in range(5, -1, -1):
+                start_bucket = (now - timedelta(days=(i + 1) * 30)).date()
+                end_bucket = (now - timedelta(days=i * 30)).date()
+                date_str = (now - timedelta(days=i * 30)).strftime("%b '%y")
+                bucket_views = sum(1 for s in swipes if s.created_at and start_bucket <= s.created_at.date() <= end_bucket)
+                bucket_apps = sum(1 for a in applications if a.applied_at and start_bucket <= a.applied_at.date() <= end_bucket)
+                timeline.append({"date": date_str, "viewed": bucket_views, "applied": bucket_apps})
+        else:  # 30d default
+            for i in range(5, -1, -1):
+                start_bucket = (now - timedelta(days=(i + 1) * 5)).date()
+                end_bucket = (now - timedelta(days=i * 5)).date()
+                date_str = (now - timedelta(days=i * 5)).strftime("%b %d")
+                bucket_views = sum(1 for s in swipes if s.created_at and start_bucket <= s.created_at.date() <= end_bucket)
+                bucket_apps = sum(1 for a in applications if a.applied_at and start_bucket <= a.applied_at.date() <= end_bucket)
+                timeline.append({"date": date_str, "viewed": bucket_views, "applied": bucket_apps})
 
-        # 7. Funnel Steps (strict conversion without fake baseline inflating)
+        # 8. Funnel Steps
         funnel = [
             {"stage": "Jobs Viewed", "count": total_viewed, "conversionPct": 100.0 if total_viewed > 0 else 0.0},
             {"stage": "Jobs Liked", "count": jobs_liked, "conversionPct": round((jobs_liked / total_viewed) * 100, 1) if total_viewed > 0 else 0.0},
-            {"stage": "Jobs Applied", "count": applications_submitted, "conversionPct": round((applications_submitted / jobs_liked) * 100, 1) if jobs_liked > 0 else 0.0},
+            {"stage": "Jobs Applied", "count": applications_submitted, "conversionPct": round((applications_submitted / max(1, jobs_liked if jobs_liked > 0 else total_viewed)) * 100, 1) if (jobs_liked > 0 or total_viewed > 0) else (100.0 if applications_submitted > 0 else 0.0)},
             {"stage": "Applications Viewed", "count": viewed_apps_count, "conversionPct": round((viewed_apps_count / applications_submitted) * 100, 1) if applications_submitted > 0 else 0.0},
-            {"stage": "Shortlisted", "count": shortlisted_count, "conversionPct": round((shortlisted_count / viewed_apps_count) * 100, 1) if viewed_apps_count > 0 else 0.0},
-            {"stage": "Interviews", "count": interviews_count, "conversionPct": round((interviews_count / shortlisted_count) * 100, 1) if shortlisted_count > 0 else 0.0},
-            {"stage": "Offers", "count": offers_count, "conversionPct": round((offers_count / interviews_count) * 100, 1) if interviews_count > 0 else 0.0},
+            {"stage": "Shortlisted", "count": shortlisted_count, "conversionPct": round((shortlisted_count / applications_submitted) * 100, 1) if applications_submitted > 0 else 0.0},
+            {"stage": "Interviews", "count": interviews_count, "conversionPct": round((interviews_count / applications_submitted) * 100, 1) if applications_submitted > 0 else 0.0},
+            {"stage": "Offers", "count": offers_count, "conversionPct": round((offers_count / applications_submitted) * 100, 1) if applications_submitted > 0 else 0.0},
         ]
 
-        # Top skills extracted from candidate profile
+        # 9. Top skills extracted from profile
         top_skills = []
         if profile and profile.skills:
-            top_skills = [{"skill": s, "count": 1} for s in profile.skills[:5]]
+            top_skills = [{"skill": s, "count": 1} for s in profile.skills[:6]]
+
+        loc_str = profile.location.lower() if (profile and profile.location) else "remote"
+        if "remote" in loc_str:
+            loc_type = "Remote"
+        elif "hybrid" in loc_str:
+            loc_type = "Hybrid"
+        else:
+            loc_type = "Onsite"
 
         location_prefs = [
-            {"locationType": "Remote", "percentage": 100.0 if (profile and profile.location and "remote" in profile.location.lower()) else 0.0}
+            {"locationType": loc_type, "percentage": 100.0}
         ]
 
         return {
             "careerScore": career_score,
+            "hasResume": has_resume,
             "profileCompletionPct": profile_completion,
             "totalJobsViewed": total_viewed,
             "jobsLiked": jobs_liked,
