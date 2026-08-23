@@ -74,7 +74,7 @@ function GoogleCallbackContent() {
 
         // Role-based redirection
         if (mappedRole === 'ADMIN') {
-          router.replace('/admin/dashboard');
+          router.replace('/admin/users');
         } else if (mappedRole === 'RECRUITER') {
           router.replace('/recruiter/dashboard');
         } else {

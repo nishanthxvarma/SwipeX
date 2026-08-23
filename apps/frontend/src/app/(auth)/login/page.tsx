@@ -37,7 +37,7 @@ export default function LoginPage() {
   React.useEffect(() => {
     router.prefetch('/dashboard');
     router.prefetch('/recruiter/dashboard');
-    router.prefetch('/admin/dashboard');
+    router.prefetch('/admin/users');
     router.prefetch('/profile');
   }, [router]);
 
@@ -87,7 +87,7 @@ export default function LoginPage() {
     loginStore(mappedUser, mappedTokens);
 
     if (mappedUser.role === 'ADMIN') {
-      router.push('/admin/dashboard');
+      router.push('/admin/users');
     } else if (mappedUser.role === 'RECRUITER') {
       router.push('/recruiter/dashboard');
     } else {

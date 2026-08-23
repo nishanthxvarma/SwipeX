@@ -88,8 +88,11 @@ export const usersApi = {
   getAdminRecruiters: () =>
     api.get<any[]>('/admin/recruiters'),
 
-  verifyRecruiter: (id: string) =>
-    api.put<any>(`/admin/recruiters/${id}/verify`, {}),
+  verifyRecruiter: (id: string, isVerified = true) =>
+    api.put<any>(`/admin/recruiters/${id}/verify`, { isVerified }),
+
+  rejectRecruiter: (id: string, reason?: string) =>
+    api.put<any>(`/admin/recruiters/${id}/reject`, { reason }),
 
   setRecruiterStatus: (id: string, status: string) =>
     api.put<any>(`/admin/recruiters/${id}/status`, { status }),

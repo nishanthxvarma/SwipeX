@@ -59,9 +59,7 @@ const recruiterNavigation = [
 ];
 
 const adminNavigation = [
-  { name: 'Overview', href: '/admin/dashboard', icon: LayoutDashboard },
   { name: 'Users', href: '/admin/users', icon: User },
-  { name: 'Recruiters', href: '/admin/recruiters', icon: Building2 },
   { name: 'Activity', href: '/admin/activity', icon: Layers },
   { name: 'Analytics', href: '/admin/analytics', icon: BarChart3 },
   { name: 'Settings', href: '/admin/settings', icon: Settings },

@@ -146,7 +146,7 @@ export default function SignupPage() {
       loginStore(mappedUser, mappedTokens);
 
       if (mappedUser.role === 'ADMIN') {
-        router.push('/admin/dashboard');
+        router.push('/admin/users');
       } else if (mappedUser.role === 'RECRUITER') {
         router.push('/recruiter/dashboard');
       } else {
