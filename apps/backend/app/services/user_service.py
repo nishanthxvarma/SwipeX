@@ -58,18 +58,32 @@ class UserService:
     async def get_dashboard_stats(self, user_id):
         return {"stats": {}}
 
-    async def get_candidates(self):
-        return await self.user_repo.get_candidates()
+    async def get_candidates(self, recruiter_id=None):
+        return await self.user_repo.get_candidates(recruiter_id=recruiter_id)
 
     async def record_candidate_action(self, recruiter_id, candidate_id, action_type, job_id=None, notes=None):
         from app.models.application import RecruiterCandidateActionModel, CandidateActionType
-        r_id = uuid.UUID(recruiter_id) if isinstance(recruiter_id, str) else recruiter_id
-        c_id = uuid.UUID(candidate_id) if isinstance(candidate_id, str) else candidate_id
-        j_id = uuid.UUID(job_id) if (job_id and isinstance(job_id, str)) else job_id
+        from app.core.security import parse_id
+        r_id = parse_id(recruiter_id)
+        c_id = parse_id(candidate_id)
+        j_id = parse_id(job_id) if job_id else None
+
+        clean_action = (action_type or "").lower()
+        if clean_action in ("undo", "active", "reset"):
+            await self.user_repo.delete_candidate_action(r_id, c_id)
+            return {
+                "id": str(uuid.uuid4()),
+                "recruiter_id": r_id,
+                "candidate_id": c_id,
+                "action": "active",
+                "status": "active"
+            }
+
+        target_action = CandidateActionType.shortlist if clean_action == "shortlist" else (CandidateActionType.pass_candidate if clean_action == "pass" else CandidateActionType.interest)
 
         existing = await self.user_repo.get_candidate_action(r_id, c_id)
         if existing:
-            existing.action = CandidateActionType(action_type)
+            existing.action = target_action
             if j_id:
                 existing.job_id = j_id
             if notes:
@@ -83,7 +97,7 @@ class UserService:
             recruiter_id=r_id,
             candidate_id=c_id,
             job_id=j_id,
-            action=CandidateActionType(action_type),
+            action=target_action,
             notes=notes
         )
         return await self.user_repo.save_candidate_action(action_record)

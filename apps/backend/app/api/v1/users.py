@@ -1,13 +1,20 @@
 from fastapi import APIRouter, Depends, HTTPException
-from app.api.deps import get_user_service
+from app.api.deps import get_user_service, get_audit_service
 from app.services.user_service import UserService
-from app.core.security import get_current_user
+from app.services.audit_service import AuditService
+from app.core.security import get_current_user, parse_id
 
 router = APIRouter()
 
-def format_candidate(user) -> dict:
+def format_candidate(cand_item) -> dict:
+    if isinstance(cand_item, (tuple, list)):
+        user, evaluation_status = cand_item[0], cand_item[1]
+    else:
+        user = cand_item
+        evaluation_status = "active"
+
     profile = user.profile
-    full_name = profile.full_name if profile and profile.full_name else "Candidate"
+    full_name = profile.full_name if profile and profile.full_name else (user.email.split("@")[0] if user.email else "Candidate")
     
     colors = ["#3B82F6", "#10B981", "#8B5CF6", "#F59E0B", "#EF4444", "#EC4899"]
     color_idx = sum(ord(c) for c in full_name) % len(colors)
@@ -34,7 +41,8 @@ def format_candidate(user) -> dict:
         "bio": bio,
         "color": avatar_color,
         "initials": "".join([n[0] for n in full_name.split() if n])[:2].upper() if full_name else "C",
-        "email": user.email
+        "email": user.email,
+        "evaluationStatus": evaluation_status
     }
 
 from app.schemas.auth import ProfileUpdate, ProfileResponse
@@ -107,14 +115,16 @@ async def get_candidates(
     role = current_user.get("role", "job_seeker")
     if role not in ("recruiter", "admin"):
         raise HTTPException(status_code=403, detail="Recruiter access required")
-    candidates = await user_service.get_candidates()
+    recruiter_id = current_user.get("id") or current_user.get("sub")
+    candidates = await user_service.get_candidates(recruiter_id=recruiter_id)
     return [format_candidate(c) for c in candidates]
 
 @router.post("/candidates/action")
 async def candidate_action(
     body: CandidateActionRequest,
     current_user: dict = Depends(get_current_user),
-    user_service: UserService = Depends(get_user_service)
+    user_service: UserService = Depends(get_user_service),
+    audit_service: AuditService = Depends(get_audit_service)
 ):
     role = current_user.get("role", "job_seeker")
     if role not in ("recruiter", "admin"):
@@ -122,23 +132,39 @@ async def candidate_action(
     
     if not body.candidate_id:
         raise HTTPException(status_code=400, detail="candidate_id required")
-    if body.action not in ("pass", "shortlist", "interest"):
-        raise HTTPException(status_code=400, detail="Action must be pass, shortlist, or interest")
+    
+    clean_action = (body.action or "").lower()
+    allowed_actions = ("pass", "shortlist", "interest", "undo", "active", "reset")
+    if clean_action not in allowed_actions:
+        raise HTTPException(status_code=400, detail=f"Action must be one of: {allowed_actions}")
 
-    action = await user_service.record_candidate_action(
-        recruiter_id=current_user["id"],
+    recruiter_id = current_user.get("id") or current_user.get("sub")
+    action_result = await user_service.record_candidate_action(
+        recruiter_id=recruiter_id,
         candidate_id=body.candidate_id,
-        action_type=body.action,
+        action_type=clean_action,
         job_id=body.job_id,
         notes=body.notes
     )
+
+    # Log audit event
+    audit_action = f"CANDIDATE_{clean_action.upper()}"
+    await audit_service.log_event(
+        action=audit_action,
+        resource_type="CANDIDATE_DISCOVERY",
+        user_id=parse_id(recruiter_id),
+        resource_id=str(body.candidate_id),
+        metadata={"action": clean_action, "job_id": body.job_id}
+    )
+
+    is_dict = isinstance(action_result, dict)
     return {
         "success": True,
-        "actionId": str(action.id),
-        "recruiterId": str(action.recruiter_id),
-        "candidateId": str(action.candidate_id),
-        "action": action.action.value,
-        "timestamp": action.created_at.isoformat()
+        "actionId": str(action_result["id"]) if is_dict else str(action_result.id),
+        "recruiterId": str(recruiter_id),
+        "candidateId": str(body.candidate_id),
+        "action": clean_action,
+        "status": clean_action
     }
 
 @router.get("/")

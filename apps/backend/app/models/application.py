@@ -72,6 +72,7 @@ class CandidateActionType(str, enum.Enum):
     pass_candidate = "pass"
     shortlist = "shortlist"
     interest = "interest"
+    active = "active"
 
 class RecruiterCandidateActionModel(Base):
     __tablename__ = "recruiter_candidate_actions"

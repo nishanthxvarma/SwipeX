@@ -60,12 +60,29 @@ class UserRepository:
         result = await self.db.execute(select(UserModel).where(UserModel.google_id == google_id))
         return result.scalars().first()
 
-    async def get_candidates(self):
+    async def get_candidates(self, recruiter_id=None):
+        return await self.get_candidates_with_evaluations(recruiter_id)
+
+    async def get_candidates_with_evaluations(self, recruiter_id=None):
         from sqlalchemy.orm import selectinload
+        from app.models.application import RecruiterCandidateActionModel
+        from app.core.security import parse_id
+
         result = await self.db.execute(
-            select(UserModel).options(selectinload(UserModel.profile)).where(UserModel.role == "job_seeker")
+            select(UserModel).options(selectinload(UserModel.profile)).where(UserModel.role == "job_seeker", UserModel.is_active == True)
         )
-        return result.scalars().all()
+        candidates = result.scalars().all()
+
+        eval_map = {}
+        if recruiter_id:
+            r_id = parse_id(recruiter_id)
+            actions_res = await self.db.execute(
+                select(RecruiterCandidateActionModel).where(RecruiterCandidateActionModel.recruiter_id == r_id)
+            )
+            for act in actions_res.scalars().all():
+                eval_map[str(act.candidate_id)] = act.action.value if hasattr(act.action, "value") else str(act.action)
+
+        return [(cand, eval_map.get(str(cand.id), "active")) for cand in candidates]
 
     async def create_password_reset_token(self, token_record):
         self.db.add(token_record)
@@ -127,6 +144,19 @@ class UserRepository:
         await self.db.commit()
         await self.db.refresh(action_record)
         return action_record
+
+    async def delete_candidate_action(self, recruiter_id, candidate_id):
+        from app.core.security import parse_id
+        r_id = parse_id(recruiter_id)
+        c_id = parse_id(candidate_id)
+        from app.models.application import RecruiterCandidateActionModel
+        await self.db.execute(
+            delete(RecruiterCandidateActionModel).where(
+                RecruiterCandidateActionModel.recruiter_id == r_id,
+                RecruiterCandidateActionModel.candidate_id == c_id
+            )
+        )
+        await self.db.commit()
 
     async def get_candidate_action(self, recruiter_id, candidate_id):
         from app.core.security import parse_id

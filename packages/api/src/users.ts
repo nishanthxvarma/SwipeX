@@ -79,7 +79,7 @@ export const usersApi = {
   getCandidates: () =>
     api.get<any[]>('/users/candidates'),
 
-  recordCandidateAction: (payload: { candidateId: string; action: 'pass' | 'shortlist' | 'interest'; jobId?: string; notes?: string }) =>
+  recordCandidateAction: (payload: { candidateId: string; action: 'pass' | 'shortlist' | 'interest' | 'undo' | 'active' | 'reset'; jobId?: string; notes?: string }) =>
     api.post<any>('/users/candidates/action', payload),
 
   listAllUsers: () =>
