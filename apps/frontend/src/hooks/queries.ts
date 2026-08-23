@@ -11,8 +11,7 @@ export const QUERY_KEYS = {
   activeResume: (userId?: string) => ['resume', 'active', userId || 'anonymous'] as const,
   notifications: (userId?: string) => ['notifications', 'list', userId || 'anonymous'] as const,
   unreadCount: (userId?: string) => ['notifications', 'unread-count', userId || 'anonymous'] as const,
-  candidateAnalytics: (userId?: string, timeRange?: string) => ['analytics', 'candidate', userId || 'anonymous', timeRange || '30d'] as const,
-  recruiterPipeline: (userId?: string) => ['recruiter', 'pipeline', userId || 'anonymous'] as const,
+  recruiterPipeline: (userId?: string, jobId?: string) => ['recruiter', 'pipeline', userId || 'anonymous', jobId || 'all'] as const,
   recruiterCandidates: (userId?: string) => ['recruiter', 'candidates', userId || 'anonymous'] as const,
 };
 

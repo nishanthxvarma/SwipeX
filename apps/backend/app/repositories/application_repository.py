@@ -22,12 +22,17 @@ class ApplicationRepository:
         result = await self.db.execute(query)
         return result.scalars().all()
 
-    async def get_recruiter_pipeline_applications(self, recruiter_id: uuid.UUID = None):
+    async def get_recruiter_pipeline_applications(self, recruiter_id: uuid.UUID = None, job_id: uuid.UUID = None):
         from app.models.user import UserModel
         query = select(ApplicationModel).options(
             joinedload(ApplicationModel.job).joinedload(JobModel.company),
             joinedload(ApplicationModel.user).joinedload(UserModel.profile)
-        ).order_by(ApplicationModel.applied_at.desc())
+        )
+        if recruiter_id:
+            query = query.join(ApplicationModel.job).where(JobModel.recruiter_id == recruiter_id)
+        if job_id:
+            query = query.where(ApplicationModel.job_id == job_id)
+        query = query.order_by(ApplicationModel.applied_at.desc())
         result = await self.db.execute(query)
         return result.scalars().all()
 

@@ -137,9 +137,9 @@ export const jobsApi = {
   deleteJob: (id: string) =>
     api.delete<{ success: boolean }>(`/jobs/${id}`),
 
-  updateApplicationStatus: (id: string, status: string) =>
-    api.put<Application>(`/applications/${id}/status`, { status }),
+  updateApplicationStatus: (id: string, status: string, reason?: string) =>
+    api.put<Application>(`/applications/${id}/status`, { status, reason }),
 
-  getRecruiterPipeline: () =>
-    api.get<any[]>('/applications/recruiter/pipeline')
+  getRecruiterPipeline: (jobId?: string) =>
+    api.get<any[]>('/applications/recruiter/pipeline', { params: jobId ? { jobId } : {} })
 };
