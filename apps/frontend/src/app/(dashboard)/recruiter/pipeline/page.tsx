@@ -36,11 +36,11 @@ import { QUERY_KEYS } from '@/hooks/queries';
 import { useAuthStore } from '@/stores/auth-store';
 
 const STAGES = [
-  { id: 'new', title: 'New Applicants', color: 'bg-primary', badgeColor: 'bg-primary/10 text-primary border border-primary/20', emptyMsg: 'No applicants awaiting initial review.' },
-  { id: 'screening', title: 'Screening', color: 'bg-amber-400', badgeColor: 'bg-amber-500/10 text-amber-400 border border-amber-500/20', emptyMsg: 'No candidates currently in screening.' },
-  { id: 'interview', title: 'Interviewing', color: 'bg-blue-400', badgeColor: 'bg-blue-500/10 text-[#7DD3FC] border border-blue-500/20', emptyMsg: 'No candidates in the interview stage.' },
-  { id: 'offer', title: 'Offer Extended', color: 'bg-emerald-400', badgeColor: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20', emptyMsg: 'No offers currently extended.' },
-  { id: 'hired', title: 'Hired', color: 'bg-[#BFE8FF]', badgeColor: 'bg-[#BFE8FF]/10 text-[#BFE8FF] border border-[rgba(190,225,255,0.2)]', emptyMsg: 'No candidates hired yet.' },
+  { id: 'new', title: 'New Applicants', color: 'bg-primary', badgeColor: 'bg-primary/10 text-primary border border-primary/20', emptyMsg: 'No candidates in this stage.' },
+  { id: 'screening', title: 'Screening', color: 'bg-amber-400', badgeColor: 'bg-amber-500/10 text-amber-400 border border-amber-500/20', emptyMsg: 'No candidates in this stage.' },
+  { id: 'interview', title: 'Interviewing', color: 'bg-blue-400', badgeColor: 'bg-blue-500/10 text-[#7DD3FC] border border-blue-500/20', emptyMsg: 'No candidates in this stage.' },
+  { id: 'offer', title: 'Offer Extended', color: 'bg-emerald-400', badgeColor: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20', emptyMsg: 'No candidates in this stage.' },
+  { id: 'hired', title: 'Hired', color: 'bg-[#BFE8FF]', badgeColor: 'bg-[#BFE8FF]/10 text-[#BFE8FF] border border-[rgba(190,225,255,0.2)]', emptyMsg: 'No candidates in this stage.' },
 ] as const;
 
 type StageId = typeof STAGES[number]['id'];
@@ -48,11 +48,13 @@ type StageId = typeof STAGES[number]['id'];
 interface CandidateApplicant {
   id: string;
   applicationId: string;
+  candidateId?: string;
   name: string;
   roleApplied: string;
   jobTitle?: string;
   jobId?: string;
   company?: string;
+  source?: string;
   stage: StageId | 'rejected';
   status: string;
   matchScore?: number | null;
@@ -220,14 +222,20 @@ export default function RecruiterPipelinePage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold px-3 py-1.5 rounded-xl bg-primary/10 border border-primary/20 text-primary">
-            {allCandidates.length} Total Applicants
-          </span>
+          <div className="text-xs font-bold px-3 py-1.5 rounded-xl bg-primary/10 border border-primary/20 text-primary">
+            {allCandidates.length} Total Candidates
+          </div>
+          <div className="text-[11px] font-semibold px-2.5 py-1 rounded-xl glass-1 border text-[#9BAFC2]">
+            Applied: {allCandidates.filter((c) => c.source !== 'Recruiter Discovery').length}
+          </div>
+          <div className="text-[11px] font-semibold px-2.5 py-1 rounded-xl glass-1 border text-[#9BAFC2]">
+            Discovery: {allCandidates.filter((c) => c.source === 'Recruiter Discovery').length}
+          </div>
           <Button
             size="sm"
             variant="outline"
             onClick={() => refetch()}
-            className="rounded-xl text-xs font-bold gap-1.5 border-[rgba(190,225,255,0.14)]"
+            className="rounded-xl text-xs font-bold gap-1.5 border-[rgba(190,225,255,0.14)] cursor-pointer"
           >
             <RefreshCw className={cn("w-3.5 h-3.5", isLoadingPipeline && "animate-spin")} /> Refresh
           </Button>
@@ -404,10 +412,22 @@ export default function RecruiterPipelinePage() {
                           )}
                         </div>
 
-                        {/* Role Applied */}
-                        <div className="text-[11px] font-semibold text-[#9BAFC2] flex items-center gap-1.5 truncate">
-                          <Briefcase className="w-3 h-3 text-[#66788A] shrink-0" />
-                          <span className="truncate">{cand.roleApplied}</span>
+                        {/* Role Applied & Source */}
+                        <div className="flex items-center justify-between gap-1.5 text-[11px] font-semibold text-[#9BAFC2]">
+                          <div className="flex items-center gap-1.5 truncate">
+                            <Briefcase className="w-3 h-3 text-[#66788A] shrink-0" />
+                            <span className="truncate">{cand.roleApplied}</span>
+                          </div>
+                          {cand.source && (
+                            <span className={cn(
+                              "text-[9px] font-bold px-1.5 py-0.5 rounded-md shrink-0",
+                              cand.source === 'Recruiter Discovery'
+                                ? "bg-purple-500/15 text-purple-300 border border-purple-500/25"
+                                : "bg-primary/10 text-primary border border-primary/20"
+                            )}>
+                              {cand.source === 'Recruiter Discovery' ? 'Discovery' : 'Applied'}
+                            </span>
+                          )}
                         </div>
 
                         {/* Footer Details & Move To Dropdown */}

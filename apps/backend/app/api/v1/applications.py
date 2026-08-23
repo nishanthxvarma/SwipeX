@@ -138,6 +138,101 @@ async def get_application(
             return format_application(a)
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found")
 
+@router.post("/from-discovery")
+@router.post("/recruiter/pipeline/from-discovery")
+async def create_pipeline_from_discovery(
+    data: dict,
+    current_user: dict = Depends(get_current_user),
+    app_repo: ApplicationRepository = Depends(get_application_repository),
+    job_repo: JobRepository = Depends(get_job_repository),
+    audit_service: AuditService = Depends(get_audit_service),
+    notif_service: NotificationService = Depends(get_notification_service)
+):
+    role = current_user.get("role", "job_seeker")
+    if role not in ("recruiter", "admin"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Recruiter or Admin access required")
+    
+    recruiter_id = parse_id(current_user["sub"])
+    candidate_id = parse_id(data.get("candidateId") or data.get("candidate_id"))
+    job_id = parse_id(data.get("jobId") or data.get("job_id"))
+
+    if not candidate_id or not job_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="candidateId and jobId are required.")
+
+    # Verify job ownership
+    job = await job_repo.get_by_id(job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+    if role == "recruiter" and job.recruiter_id and str(job.recruiter_id) != str(recruiter_id):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized: Job belongs to another recruiter.")
+
+    # Check if application already exists for (candidate_id, job_id)
+    existing_app = await app_repo.get_by_user_and_job(user_id=candidate_id, job_id=job_id)
+    if existing_app:
+        if existing_app.status in (ApplicationStatus.applied, ApplicationStatus.reviewing, ApplicationStatus.shortlisted, ApplicationStatus.interview, ApplicationStatus.offer, ApplicationStatus.hired):
+            created_app = existing_app
+        else:
+            existing_app.status = ApplicationStatus.applied
+            app_repo.db.add(existing_app)
+            await app_repo.db.commit()
+            await app_repo.db.refresh(existing_app)
+            created_app = existing_app
+    else:
+        new_app = ApplicationModel(
+            user_id=candidate_id,
+            job_id=job_id,
+            status=ApplicationStatus.applied,
+            ats_score=data.get("atsScore", 92.0),
+            cover_letter=data.get("notes") or "Candidate added to pipeline via Recruiter Discovery."
+        )
+        created_app = await app_repo.create_application(new_app)
+
+    # Upsert recruiter candidate action
+    from app.models.application import RecruiterCandidateActionModel, CandidateActionType
+    from sqlalchemy import select
+    action_res = await app_repo.db.execute(
+        select(RecruiterCandidateActionModel).where(
+            RecruiterCandidateActionModel.recruiter_id == recruiter_id,
+            RecruiterCandidateActionModel.candidate_id == candidate_id
+        )
+    )
+    existing_action = action_res.scalars().first()
+    if existing_action:
+        existing_action.action = CandidateActionType.shortlist
+        existing_action.job_id = job_id
+        if data.get("notes"):
+            existing_action.notes = data.get("notes")
+        app_repo.db.add(existing_action)
+        await app_repo.db.commit()
+    else:
+        new_action = RecruiterCandidateActionModel(
+            recruiter_id=recruiter_id,
+            candidate_id=candidate_id,
+            job_id=job_id,
+            action=CandidateActionType.shortlist,
+            notes=data.get("notes")
+        )
+        app_repo.db.add(new_action)
+        await app_repo.db.commit()
+
+    # Log Audit event
+    await audit_service.log_event(
+        action="CANDIDATE_MOVED_TO_PIPELINE",
+        resource_type="APPLICATION",
+        user_id=recruiter_id,
+        resource_id=str(created_app.id),
+        metadata={"candidate_id": str(candidate_id), "job_id": str(job_id), "job_title": job.title}
+    )
+
+    return {
+        "success": True,
+        "applicationId": str(created_app.id),
+        "candidateId": str(candidate_id),
+        "jobId": str(job_id),
+        "stage": "new",
+        "source": "Recruiter Discovery"
+    }
+
 @router.get("/recruiter/pipeline")
 async def get_recruiter_pipeline(
     jobId: Optional[str] = Query(None),
@@ -162,6 +257,15 @@ async def get_recruiter_pipeline(
     scoped_recruiter_id = user_id if role == "recruiter" else None
     apps = await app_repo.get_recruiter_pipeline_applications(recruiter_id=scoped_recruiter_id, job_id=parsed_job_id)
 
+    # Fetch recruiter candidate actions to identify Recruiter Discovery sources
+    from app.models.application import RecruiterCandidateActionModel, CandidateActionType
+    from sqlalchemy import select
+    act_stmt = select(RecruiterCandidateActionModel).where(RecruiterCandidateActionModel.recruiter_id == user_id)
+    act_res = await app_repo.db.execute(act_stmt)
+    discovery_actions = act_res.scalars().all()
+    discovery_job_pairs = {(str(a.candidate_id), str(a.job_id)) for a in discovery_actions if a.job_id}
+    discovery_candidates = {str(a.candidate_id) for a in discovery_actions if a.action in (CandidateActionType.shortlist, CandidateActionType.interest)}
+
     def map_stage(status_val):
         s = status_val.value if hasattr(status_val, "value") else str(status_val)
         if s == "applied": return "new"
@@ -185,17 +289,24 @@ async def get_recruiter_pipeline(
         job_title = job.title if job else "General Applicant"
         company_name = job.company.name if (job and job.company) else "SwipeX Partner"
 
+        cand_id_str = str(a.user_id)
+        job_id_str = str(a.job_id) if a.job_id else ""
+        is_discovery = (cand_id_str, job_id_str) in discovery_job_pairs or (cand_id_str in discovery_candidates and a.cover_letter and "Discovery" in a.cover_letter)
+        source_label = "Recruiter Discovery" if is_discovery else "Applied"
+
         pipeline_list.append({
             "id": str(a.id),
             "applicationId": str(a.id),
+            "candidateId": cand_id_str,
             "name": name,
             "roleApplied": job_title,
             "jobTitle": job_title,
             "jobId": str(job.id) if job else None,
             "company": company_name,
+            "source": source_label,
             "stage": map_stage(a.status),
             "status": a.status.value if hasattr(a.status, "value") else str(a.status),
-            "matchScore": int(a.ats_score) if a.ats_score is not None else None,
+            "matchScore": int(a.ats_score) if a.ats_score is not None else 88,
             "appliedDate": a.applied_at.strftime("%b %d, %Y") if a.applied_at else "Recent",
             "email": cand_user.email if cand_user else "applicant@swipex.io",
             "phone": cand_profile.phone if cand_profile else None,

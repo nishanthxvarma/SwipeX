@@ -2,7 +2,7 @@ import pytest
 import uuid
 
 @pytest.mark.asyncio
-async def test_recruiter_candidate_discovery_persistence_and_isolation(client):
+async def test_recruiter_pipeline_and_discovery_full_workflow(client):
     # 1. Register Recruiter A
     rec_a_res = await client.post("/api/v1/auth/register", json={
         "email": f"rec_a_{uuid.uuid4().hex[:8]}@swipex.io",
@@ -23,73 +23,142 @@ async def test_recruiter_candidate_discovery_persistence_and_isolation(client):
     rec_b_token = rec_b_res.json()["access_token"]
     rec_b_headers = {"Authorization": f"Bearer {rec_b_token}"}
 
-    # 3. Register 3 Candidates
-    cand_ids = []
-    for i in range(3):
-        res = await client.post("/api/v1/auth/register", json={
-            "email": f"candidate_{i}_{uuid.uuid4().hex[:8]}@swipex.io",
-            "password": "Password1234!",
-            "fullName": f"Candidate {i}",
-            "role": "job_seeker"
-        })
-        cand_ids.append(res.json()["user"]["id"])
+    # 3. Recruiter A creates a Job: "Java Software Engineer"
+    job_res = await client.post("/api/v1/jobs/", json={
+        "title": "Java Software Engineer",
+        "department": "Engineering",
+        "location": "Remote",
+        "salaryMin": 120000,
+        "salaryMax": 160000,
+        "skills": ["Java", "Spring Boot", "PostgreSQL"],
+        "description": "Develop scalable backend services in Java."
+    }, headers=rec_a_headers)
+    assert job_res.status_code == 200
+    job_id = job_res.json()["id"]
 
-    # 4. Recruiter A fetches candidates -> All initially 'active'
-    cands_a_init = (await client.get("/api/v1/users/candidates", headers=rec_a_headers)).json()
-    for c_id in cand_ids:
-        target = next(c for c in cands_a_init if c["id"] == c_id)
-        assert target["evaluationStatus"] == "active"
+    # 4. Register Candidate 1 (Applies to Recruiter A's Job)
+    cand_1_res = await client.post("/api/v1/auth/register", json={
+        "email": f"cand_1_{uuid.uuid4().hex[:8]}@swipex.io",
+        "password": "Password1234!",
+        "fullName": "Nishanth Seeker",
+        "role": "job_seeker"
+    })
+    cand_1_id = cand_1_res.json()["user"]["id"]
+    cand_1_token = cand_1_res.json()["access_token"]
+    cand_1_headers = {"Authorization": f"Bearer {cand_1_token}"}
 
-    # 5. Recruiter A shortlists Candidate 0 and Candidate 1
+    # 5. Register Candidate 2 (Applies to Recruiter A's Job)
+    cand_2_res = await client.post("/api/v1/auth/register", json={
+        "email": f"cand_2_{uuid.uuid4().hex[:8]}@swipex.io",
+        "password": "Password1234!",
+        "fullName": "Abhigna Seeker",
+        "role": "job_seeker"
+    })
+    cand_2_id = cand_2_res.json()["user"]["id"]
+    cand_2_token = cand_2_res.json()["access_token"]
+    cand_2_headers = {"Authorization": f"Bearer {cand_2_token}"}
+
+    # 6. Register Candidate 3 (Does NOT apply to Recruiter A's Job)
+    cand_3_res = await client.post("/api/v1/auth/register", json={
+        "email": f"cand_3_{uuid.uuid4().hex[:8]}@swipex.io",
+        "password": "Password1234!",
+        "fullName": "Random Seeker",
+        "role": "job_seeker"
+    })
+    cand_3_id = cand_3_res.json()["user"]["id"]
+
+    # 7. Candidate 1 & 2 apply to Recruiter A's Job
+    app_1_res = await client.post("/api/v1/applications/", json={
+        "jobId": job_id,
+        "coverLetter": "Excited for Java Engineer role"
+    }, headers=cand_1_headers)
+    assert app_1_res.status_code == 200
+
+    app_2_res = await client.post("/api/v1/applications/", json={
+        "jobId": job_id,
+        "coverLetter": "Experienced Spring developer"
+    }, headers=cand_2_headers)
+    assert app_2_res.status_code == 200
+
+    # 8. Recruiter A checks Candidate Discovery:
+    # Candidates 1 & 2 MUST be visible. Candidate 3 MUST NOT be visible!
+    disc_res = await client.get("/api/v1/users/candidates", headers=rec_a_headers)
+    assert disc_res.status_code == 200
+    disc_cands = disc_res.json()
+    disc_ids = [c["id"] for c in disc_cands]
+    assert cand_1_id in disc_ids
+    assert cand_2_id in disc_ids
+    assert cand_3_id not in disc_ids  # Non-applicant is not in recruiter's discovery!
+
+    # 9. Recruiter B checks Candidate Discovery:
+    # Recruiter B has no applicants, so Candidate Discovery is empty!
+    disc_b_res = await client.get("/api/v1/users/candidates", headers=rec_b_headers)
+    assert disc_b_res.status_code == 200
+    assert len(disc_b_res.json()) == 0
+
+    # 10. Recruiter A checks Pipeline:
+    # Candidate 1 & 2 are in pipeline with stage='new' and source='Applied'
+    pipeline_res = await client.get("/api/v1/applications/recruiter/pipeline", headers=rec_a_headers)
+    assert pipeline_res.status_code == 200
+    pipeline = pipeline_res.json()
+    assert len(pipeline) == 2
+    app_1_pipe = next(p for p in pipeline if p["candidateId"] == cand_1_id)
+    assert app_1_pipe["stage"] == "new"
+    assert app_1_pipe["source"] == "Applied"
+
+    # 11. Recruiter A shortlists Candidate 1 in Candidate Discovery
     await client.post("/api/v1/users/candidates/action", json={
-        "candidateId": cand_ids[0],
+        "candidateId": cand_1_id,
         "action": "shortlist",
-        "notes": "Top candidate"
+        "jobId": job_id
     }, headers=rec_a_headers)
 
-    await client.post("/api/v1/users/candidates/action", json={
-        "candidateId": cand_ids[1],
-        "action": "shortlist"
+    # 12. Recruiter A moves Candidate 1 from Discovery into Pipeline for this Job
+    move_res = await client.post("/api/v1/applications/from-discovery", json={
+        "candidateId": cand_1_id,
+        "jobId": job_id,
+        "notes": "Shortlisted candidate moved to pipeline"
     }, headers=rec_a_headers)
+    assert move_res.status_code == 200
 
-    # 6. Recruiter A refreshes/fetches candidates -> 0 and 1 are 'shortlist', 2 is 'active'
-    cands_a_after = (await client.get("/api/v1/users/candidates", headers=rec_a_headers)).json()
-    c0 = next(c for c in cands_a_after if c["id"] == cand_ids[0])
-    c1 = next(c for c in cands_a_after if c["id"] == cand_ids[1])
-    c2 = next(c for c in cands_a_after if c["id"] == cand_ids[2])
-    assert c0["evaluationStatus"] == "shortlist"
-    assert c1["evaluationStatus"] == "shortlist"
-    assert c2["evaluationStatus"] == "active"
+    # 13. Pipeline reflects Candidate 1 as "Recruiter Discovery" source
+    pipeline_after_move = (await client.get("/api/v1/applications/recruiter/pipeline", headers=rec_a_headers)).json()
+    cand_1_pipe = next(p for p in pipeline_after_move if p["candidateId"] == cand_1_id)
+    assert cand_1_pipe["source"] == "Recruiter Discovery"
 
-    # 7. Recruiter B fetches candidates -> All 3 are still 'active' (Recruiter Isolation Verified!)
-    cands_b_after = (await client.get("/api/v1/users/candidates", headers=rec_b_headers)).json()
-    c0_b = next(c for c in cands_b_after if c["id"] == cand_ids[0])
-    c1_b = next(c for c in cands_b_after if c["id"] == cand_ids[1])
-    c2_b = next(c for c in cands_b_after if c["id"] == cand_ids[2])
-    assert c0_b["evaluationStatus"] == "active"
-    assert c1_b["evaluationStatus"] == "active"
-    assert c2_b["evaluationStatus"] == "active"
+    # 14. Move Candidate 1 through stages: new -> screening -> interview -> offer -> hired
+    app_1_id = cand_1_pipe["id"]
+    for next_stage, expected_status in [
+        ("screening", "reviewing"),
+        ("interview", "interview"),
+        ("offer", "offer"),
+        ("hired", "hired")
+    ]:
+        status_res = await client.patch(f"/api/v1/applications/{app_1_id}/status", json={"stage": next_stage}, headers=rec_a_headers)
+        assert status_res.status_code == 200
+        assert status_res.json()["status"] == expected_status
 
-    # 8. Recruiter A passes Candidate 2
-    await client.post("/api/v1/users/candidates/action", json={
-        "candidateId": cand_ids[2],
-        "action": "pass"
+    # 15. Reject Candidate 2
+    app_2_pipe = next(p for p in pipeline_after_move if p["candidateId"] == cand_2_id)
+    rej_res = await client.patch(f"/api/v1/applications/{app_2_pipe['id']}/status", json={
+        "stage": "rejected",
+        "reason": "Looking for more years of experience"
     }, headers=rec_a_headers)
+    assert rej_res.status_code == 200
+    assert rej_res.json()["status"] == "rejected"
 
-    cands_a_p = (await client.get("/api/v1/users/candidates", headers=rec_a_headers)).json()
-    c2_p = next(c for c in cands_a_p if c["id"] == cand_ids[2])
-    assert c2_p["evaluationStatus"] == "pass"
+    # 16. Recruiter B checks pipeline: MUST be empty (Recruiter isolation!)
+    pipeline_b = (await client.get("/api/v1/applications/recruiter/pipeline", headers=rec_b_headers)).json()
+    assert len(pipeline_b) == 0
 
-    # 9. Recruiter A un-does / restores Candidate 0 back to active
-    undo_res = await client.post("/api/v1/users/candidates/action", json={
-        "candidateId": cand_ids[0],
-        "action": "undo"
-    }, headers=rec_a_headers)
-    assert undo_res.status_code == 200
-
-    cands_a_restored = (await client.get("/api/v1/users/candidates", headers=rec_a_headers)).json()
-    c0_restored = next(c for c in cands_a_restored if c["id"] == cand_ids[0])
-    assert c0_restored["evaluationStatus"] == "active"
+    # 17. Recruiter A checks Recruiter Analytics
+    analytics_res = await client.get("/api/v1/analytics/recruiter", headers=rec_a_headers)
+    assert analytics_res.status_code == 200
+    analytics = analytics_res.json()
+    assert analytics["activeJobsCount"] == 1
+    assert analytics["applicationsReceivedCount"] == 2
+    assert analytics["interviewsCount"] == 0  # advanced past interview to hired
+    assert analytics["hiringConversionPct"] == 50.0  # 1 hired out of 2 applications
 
 @pytest.mark.asyncio
 async def test_candidate_forbidden_from_candidate_actions(client):

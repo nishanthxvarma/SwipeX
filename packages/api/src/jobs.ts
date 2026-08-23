@@ -141,5 +141,8 @@ export const jobsApi = {
     api.put<Application>(`/applications/${id}/status`, { status, reason }),
 
   getRecruiterPipeline: (jobId?: string) =>
-    api.get<any[]>('/applications/recruiter/pipeline', { params: jobId ? { jobId } : {} })
+    api.get<any[]>('/applications/recruiter/pipeline', { params: jobId ? { jobId } : {} }),
+
+  moveCandidateToPipeline: (payload: { candidateId: string; jobId: string; notes?: string; atsScore?: number }) =>
+    api.post<any>('/applications/from-discovery', payload)
 };

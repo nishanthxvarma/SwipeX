@@ -7,8 +7,12 @@ from app.core.security import get_current_user, parse_id
 router = APIRouter()
 
 def format_candidate(cand_item) -> dict:
+    applied_jobs = []
     if isinstance(cand_item, (tuple, list)):
-        user, evaluation_status = cand_item[0], cand_item[1]
+        user = cand_item[0]
+        evaluation_status = cand_item[1]
+        if len(cand_item) > 2:
+            applied_jobs = cand_item[2] or []
     else:
         user = cand_item
         evaluation_status = "active"
@@ -28,7 +32,8 @@ def format_candidate(cand_item) -> dict:
     if exp and not exp.lower().endswith("exp") and not exp.lower().endswith("years"):
         exp = f"{exp} Years Exp"
         
-    match_score = min(98, max(75, 70 + len(skills) * 3)) if skills else 80
+    scores = [int(j["atsScore"]) for j in applied_jobs if j.get("atsScore") is not None]
+    match_score = max(scores) if scores else (min(98, max(75, 70 + len(skills) * 3)) if skills else 88)
         
     return {
         "id": str(user.id),
@@ -42,7 +47,9 @@ def format_candidate(cand_item) -> dict:
         "color": avatar_color,
         "initials": "".join([n[0] for n in full_name.split() if n])[:2].upper() if full_name else "C",
         "email": user.email,
-        "evaluationStatus": evaluation_status
+        "evaluationStatus": evaluation_status,
+        "appliedJobs": applied_jobs,
+        "primaryJob": applied_jobs[0] if applied_jobs else None
     }
 
 from app.schemas.auth import ProfileUpdate, ProfileResponse

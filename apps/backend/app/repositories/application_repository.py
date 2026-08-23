@@ -15,6 +15,18 @@ class ApplicationRepository:
         await self.db.refresh(application)
         return application
 
+    async def get_by_user_and_job(self, user_id, job_id):
+        from app.core.security import parse_id
+        u_id = parse_id(user_id)
+        j_id = parse_id(job_id)
+        result = await self.db.execute(
+            select(ApplicationModel).where(
+                ApplicationModel.user_id == u_id,
+                ApplicationModel.job_id == j_id
+            )
+        )
+        return result.scalars().first()
+
     async def get_user_applications(self, user_id: uuid.UUID, page=1, per_page=10):
         query = select(ApplicationModel).options(
             joinedload(ApplicationModel.job).joinedload(JobModel.company)

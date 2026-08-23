@@ -65,24 +65,92 @@ class UserRepository:
 
     async def get_candidates_with_evaluations(self, recruiter_id=None):
         from sqlalchemy.orm import selectinload
-        from app.models.application import RecruiterCandidateActionModel
+        from app.models.application import ApplicationModel, RecruiterCandidateActionModel
+        from app.models.job import JobModel
         from app.core.security import parse_id
 
-        result = await self.db.execute(
-            select(UserModel).options(selectinload(UserModel.profile)).where(UserModel.role == "job_seeker", UserModel.is_active == True)
-        )
-        candidates = result.scalars().all()
-
-        eval_map = {}
         if recruiter_id:
             r_id = parse_id(recruiter_id)
+            # 1. Fetch applications for jobs owned by this recruiter
+            app_stmt = (
+                select(ApplicationModel)
+                .join(JobModel, ApplicationModel.job_id == JobModel.id)
+                .where(JobModel.recruiter_id == r_id)
+                .options(
+                    selectinload(ApplicationModel.user).selectinload(UserModel.profile),
+                    selectinload(ApplicationModel.job)
+                )
+                .order_by(ApplicationModel.applied_at.desc())
+            )
+            app_res = await self.db.execute(app_stmt)
+            applications = app_res.scalars().all()
+
+            # 2. Fetch candidate evaluation actions for this recruiter
             actions_res = await self.db.execute(
                 select(RecruiterCandidateActionModel).where(RecruiterCandidateActionModel.recruiter_id == r_id)
             )
-            for act in actions_res.scalars().all():
-                eval_map[str(act.candidate_id)] = act.action.value if hasattr(act.action, "value") else str(act.action)
+            eval_map = {str(act.candidate_id): (act.action.value if hasattr(act.action, "value") else str(act.action)) for act in actions_res.scalars().all()}
 
-        return [(cand, eval_map.get(str(cand.id), "active")) for cand in candidates]
+            # 3. Group by candidate user_id
+            candidates_dict = {}
+            for app in applications:
+                cand = app.user
+                if not cand or not cand.is_active:
+                    continue
+                cand_id_str = str(cand.id)
+                if cand_id_str not in candidates_dict:
+                    candidates_dict[cand_id_str] = {
+                        "user": cand,
+                        "applied_jobs": []
+                    }
+                candidates_dict[cand_id_str]["applied_jobs"].append({
+                    "jobId": str(app.job_id),
+                    "jobTitle": app.job.title if app.job else "Position",
+                    "applicationId": str(app.id),
+                    "status": app.status.value if hasattr(app.status, "value") else str(app.status),
+                    "atsScore": app.ats_score,
+                    "appliedAt": app.applied_at.isoformat() if app.applied_at else None
+                })
+
+            result_list = []
+            for cand_id_str, cand_data in candidates_dict.items():
+                eval_status = eval_map.get(cand_id_str, "active")
+                result_list.append((cand_data["user"], eval_status, cand_data["applied_jobs"]))
+
+            return result_list
+
+        # If no recruiter_id (e.g. system or fallback), fetch active job seekers with applications
+        app_stmt = (
+            select(ApplicationModel)
+            .options(
+                selectinload(ApplicationModel.user).selectinload(UserModel.profile),
+                selectinload(ApplicationModel.job)
+            )
+            .order_by(ApplicationModel.applied_at.desc())
+        )
+        app_res = await self.db.execute(app_stmt)
+        applications = app_res.scalars().all()
+        candidates_dict = {}
+        for app in applications:
+            cand = app.user
+            if not cand or not cand.is_active:
+                continue
+            cand_id_str = str(cand.id)
+            if cand_id_str not in candidates_dict:
+                candidates_dict[cand_id_str] = {
+                    "user": cand,
+                    "applied_jobs": []
+                }
+            candidates_dict[cand_id_str]["applied_jobs"].append({
+                "jobId": str(app.job_id),
+                "jobTitle": app.job.title if app.job else "Position",
+                "applicationId": str(app.id),
+                "status": app.status.value if hasattr(app.status, "value") else str(app.status),
+                "atsScore": app.ats_score,
+                "appliedAt": app.applied_at.isoformat() if app.applied_at else None
+            })
+
+        return [(data["user"], "active", data["applied_jobs"]) for data in candidates_dict.values()]
 
     async def create_password_reset_token(self, token_record):
         self.db.add(token_record)

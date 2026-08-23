@@ -120,14 +120,18 @@ class AnalyticsService:
             user_id = uuid.UUID(user_id)
         start_date = self._get_start_date(time_range)
 
-        # Active jobs
-        jobs_stmt = select(JobModel).where(JobModel.is_active == True)
+        # Active jobs owned by this recruiter
+        jobs_stmt = select(JobModel).where(and_(JobModel.recruiter_id == user_id, JobModel.is_active == True))
         jobs_res = await self.db.execute(jobs_stmt)
         jobs = jobs_res.scalars().all()
         active_jobs_count = len(jobs)
 
-        # Applications received
-        apps_stmt = select(ApplicationModel).where(ApplicationModel.applied_at >= start_date)
+        # Applications received for jobs owned by this recruiter
+        apps_stmt = (
+            select(ApplicationModel)
+            .join(JobModel, ApplicationModel.job_id == JobModel.id)
+            .where(and_(JobModel.recruiter_id == user_id, ApplicationModel.applied_at >= start_date))
+        )
         apps_res = await self.db.execute(apps_stmt)
         applications = apps_res.scalars().all()
 
