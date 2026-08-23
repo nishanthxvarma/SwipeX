@@ -23,6 +23,7 @@ interface Application {
   company: string;
   title: string;
   status: 'applied' | 'reviewing' | 'interview' | 'offer' | 'rejected';
+  rawStatus?: string;
   date: string;
   color?: string;
   initials?: string;
@@ -48,16 +49,24 @@ export default function ApplicationsPage() {
   const { data: rawApps, isLoading, error, refetch } = useUserApplications(1);
 
   const applications: Application[] = (rawApps || []).map((item: any) => {
-    const rawStatus = (item.status || 'applied').toLowerCase();
-    const validStatus: Application['status'] = ['applied', 'reviewing', 'interview', 'offer', 'rejected'].includes(rawStatus)
-      ? (rawStatus as Application['status'])
-      : 'applied';
+    const raw = (item.status || 'applied').toLowerCase();
+    let colStatus: Application['status'] = 'applied';
+    if (raw === 'reviewing' || raw === 'shortlisted' || raw === 'screening') {
+      colStatus = 'reviewing';
+    } else if (raw === 'interview' || raw === 'interviewing') {
+      colStatus = 'interview';
+    } else if (raw === 'offer' || raw === 'offer_extended' || raw === 'hired') {
+      colStatus = 'offer';
+    } else if (raw === 'rejected') {
+      colStatus = 'rejected';
+    }
     const comp = item.job?.company || item.company || 'Company';
     return {
       id: String(item.id),
       company: comp,
       title: item.job?.title || item.title || 'Position',
-      status: validStatus,
+      status: colStatus,
+      rawStatus: item.status || 'applied',
       date: item.appliedAt || item.applied_at ? new Date(item.appliedAt || item.applied_at).toLocaleDateString() : 'Recent',
       color: item.job?.color || '#1677A8',
       initials: comp.substring(0, 2).toUpperCase(),

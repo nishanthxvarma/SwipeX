@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { SwipeCard, Job } from "./swipe-card";
 import { RotateCcw } from "lucide-react";
 import { SwipeOverlay } from "./swipe-overlay";
+import { jobsApi } from "@swipex/api";
 
 interface SwipeStackProps {
   jobs: Job[];
@@ -17,7 +18,7 @@ export function SwipeStack({ jobs, onShowDetails }: SwipeStackProps) {
   const [overlayStatus, setOverlayStatus] = useState<"right" | "left" | null>(null);
   const [matchedJob, setMatchedJob] = useState<Job | null>(null);
 
-  const handleSwipe = (direction: "left" | "right") => {
+  const handleSwipe = async (direction: "left" | "right") => {
     if (cards.length === 0) return;
     
     const currentCard = cards[0];
@@ -25,10 +26,29 @@ export function SwipeStack({ jobs, onShowDetails }: SwipeStackProps) {
     setCards(cards.slice(1));
     
     setOverlayStatus(direction);
-    if (direction === "right" && (currentCard.matchPercentage || 90) >= 85) {
+    if (direction === "right" && (currentCard.matchPercentage || 90) >= 80) {
       setMatchedJob(currentCard);
     }
     setTimeout(() => setOverlayStatus(null), 800);
+
+    // Call real backend API
+    try {
+      await jobsApi.swipeJob(currentCard.id, direction);
+    } catch (e) {
+      // Background operation
+    }
+  };
+
+  const handleToggleSave = async (job: Job) => {
+    try {
+      if (job.isSaved) {
+        await jobsApi.saveJob(job.id);
+      } else {
+        await jobsApi.unsaveJob(job.id);
+      }
+    } catch (e) {
+      // Background operation
+    }
   };
 
   const handleUndo = () => {

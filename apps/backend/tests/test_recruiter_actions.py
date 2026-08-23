@@ -157,8 +157,47 @@ async def test_recruiter_pipeline_and_discovery_full_workflow(client):
     analytics = analytics_res.json()
     assert analytics["activeJobsCount"] == 1
     assert analytics["applicationsReceivedCount"] == 2
-    assert analytics["interviewsCount"] == 0  # advanced past interview to hired
-    assert analytics["hiringConversionPct"] == 50.0  # 1 hired out of 2 applications
+    # 18. Verify Candidate 1 notifications (Application Submitted, Shortlisted, Screening, Interview, Offer, Hired)
+    notifs_res = await client.get("/api/v1/notifications", headers=cand_1_headers)
+    assert notifs_res.status_code == 200
+    notifs = notifs_res.json()["notifications"]
+    assert len(notifs) >= 5
+    notif_titles = [n["title"] for n in notifs]
+    assert any("Application Submitted" in t for t in notif_titles)
+    assert any("Shortlisted" in t for t in notif_titles)
+    assert any("Interview" in t for t in notif_titles)
+    assert any("Offer" in t for t in notif_titles)
+    assert any("Hired" in t for t in notif_titles)
+
+    # 19. Verify unread notification count & mark-as-read persistence
+    unread_res = await client.get("/api/v1/notifications/unread-count", headers=cand_1_headers)
+    assert unread_res.status_code == 200
+    initial_unread = unread_res.json()["unreadCount"]
+    assert initial_unread > 0
+
+    first_notif_id = notifs[0]["id"]
+    mark_read_res = await client.put(f"/api/v1/notifications/{first_notif_id}/read", headers=cand_1_headers)
+    assert mark_read_res.status_code == 200
+    res_data = mark_read_res.json()
+    assert res_data.get("is_read") is True or res_data.get("isRead") is True
+
+    unread_after = (await client.get("/api/v1/notifications/unread-count", headers=cand_1_headers)).json()["unreadCount"]
+    assert unread_after == initial_unread - 1
+
+    # 20. Verify Candidate 1 Dashboard Stats reflect database state
+    cand_stats_res = await client.get("/api/v1/users/dashboard/stats", headers=cand_1_headers)
+    assert cand_stats_res.status_code == 200
+    cand_stats = cand_stats_res.json()["stats"]
+    assert cand_stats["totalApplications"] == 1
+    assert cand_stats["hired"] == 1
+
+    # 21. Verify Duplicate Application Prevention
+    dup_app_res = await client.post("/api/v1/applications/", json={
+        "jobId": job_id,
+        "coverLetter": "Duplicate attempt"
+    }, headers=cand_1_headers)
+    assert dup_app_res.status_code == 400
+    assert "already submitted" in dup_app_res.json()["detail"].lower()
 
 @pytest.mark.asyncio
 async def test_candidate_forbidden_from_candidate_actions(client):

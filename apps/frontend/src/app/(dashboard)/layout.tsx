@@ -85,7 +85,14 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => {
     setMounted(true);
-  }, []);
+    if (user?.id) {
+      useNotificationStore.getState().fetchNotifications();
+      const interval = setInterval(() => {
+        useNotificationStore.getState().fetchNotifications();
+      }, 30000); // 30s background sync
+      return () => clearInterval(interval);
+    }
+  }, [user?.id]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
